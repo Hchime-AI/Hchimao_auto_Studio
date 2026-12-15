@@ -17,19 +17,11 @@ A local workbench for automatic image and video censoring, prompt-guided Vision 
 
 ---
 
-## Screenshots
+## Demo
 
-| File Manager (Native Picker & Quick Roots) | AI Edit (Local ONNX + Prompt Censoring) |
-|---|---|
-| ![Files Panel](docs/screenshots/01-files.png) | ![AI Edit Local & Prompt](docs/screenshots/02-ai-edit.png) |
+https://github.com/Hchime-AI/Hchimao_auto_Studio/releases/download/v3.0.0/Hchimao-Studio-V3-Demo.mp4
 
-| AI Edit (Vision API Presets & Coord Mapping) | Manual Editor (Brush & Touch-up) |
-|---|---|
-| ![Vision API Adapters](docs/screenshots/03-vision-api.png) | ![Manual Brush Editor](docs/screenshots/04-manual-editor.png) |
-
-| Batch Watermark (Multi-Layer Workbench) | Order Tool (Reorder, _01 Rename & Batch) |
-|---|---|
-| ![Batch Watermark](docs/screenshots/05-watermark.png) | ![Order & Rename](docs/screenshots/06-order.png) |
+> Watch the 1.5× walkthrough covering prompt-based AI censoring + manual brush touch-up, `Hchime-ai` diagonal watermarking, cover badges, drag-and-drop `_01` sequence ordering, and ZIP export. ([Direct MP4 download](https://github.com/Hchime-AI/Hchimao_auto_Studio/releases/download/v3.0.0/Hchimao-Studio-V3-Demo.mp4))
 
 ---
 

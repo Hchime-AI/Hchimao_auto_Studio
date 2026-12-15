@@ -184,7 +184,7 @@ try:
     check("登录后可读工作区", code == 200 and "dirs" in j, str(j))
 
     code, j = call("GET", "/api/health")
-    check("健康检查接口返回 V2.0.0",
+    check("健康检查接口返回当前版本",
           code == 200 and j.get("ok") and j.get("version") == webui.APP_VERSION and j.get("model_ready"),
           str(j)[:160])
 
