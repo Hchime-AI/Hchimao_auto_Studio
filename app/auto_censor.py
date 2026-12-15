@@ -94,6 +94,11 @@ def out_path(src, fmt):
 
 
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     args = make_parser().parse_args(argv)
 
     if args.list_classes:
