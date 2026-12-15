@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hchimao Studio V__APP_VERSION__</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<nav class="rail" id="rail">
+  <button class="rail-btn on" data-mode="repo"><span class="ic">▤</span>仓库</button>
+  <button class="rail-btn" data-mode="work"><span class="ic">🗂</span>工作区</button>
+  <button class="rail-btn" data-mode="ai"><span class="ic">✦</span>AI 编辑</button>
+  <button class="rail-btn" data-mode="manual"><span class="ic">✎</span>手动编辑</button>
+  <button class="rail-btn" data-mode="mark"><span class="ic">◈</span>批量水印</button>
+  <button class="rail-btn" data-mode="cover"><span class="ic">▣</span>封面</button>
+  <button class="rail-btn" data-mode="sort"><span class="ic">⇅</span>排序</button>
+  <div class="spacer"></div>
+  <button class="rail-btn" id="setBtn" title="设置"><span class="ic" id="setFlag"></span>设置</button>
+</nav>
+
+<div class="main">
+  <div class="topbar">
+    <div id="curPath">未选择仓库目录</div>
+    <button id="exportBtn" class="primary" title="只导出打过码的图片">导出打码后文件</button>
+    <button id="exportAllBtn" title="导出全部图片，并应用各自已经做过的更改（笔迹 / 水印等）">导出所有已做更改</button>
+  </div>
+
+  <div class="viewbar">
+    <div class="seg" id="viewseg">
+      <button data-layout="all" class="on">全部</button>
+      <button data-layout="single">单张</button>
+    </div>
+    <button id="selAllBtn" title="全选 / 取消全选">全选</button>
+    <button id="importBtn" class="primary" style="display:none" title="把勾选的图片复制到程序内缓存并导入">导入所选</button>
+    <span id="selInfo" class="hint"></span>
+    <div class="spacer"></div>
+    <button id="dlOneBtn" style="display:none" title="把当前这张按看到的画面存成 PNG">下载这张</button>
+    <button class="arw" id="undoBtn" title="撤销 (Ctrl+Z)">↶</button>
+    <button class="arw" id="redoBtn" title="恢复 (Ctrl+Shift+Z)">↷</button>
+  </div>
+
+  <div class="workzone" id="zone">
+    <div class="vp" id="vp">
+      <div id="gridWrap"><div id="grid"></div>
+        <div class="empty" id="emptyTip">还没有图片 —— 在左侧「仓库」里选一个本地文件夹或图片导入</div>
+      </div>
+      <div id="stage" style="display:none">
+        <img id="cvBase" alt="">
+        <canvas id="cvPaint"></canvas>
+        <canvas id="cvWm"></canvas>
+      </div>
+    </div>
+    <button class="navbtn prev hide" id="navPrev" title="上一张 (←)">‹</button>
+    <button class="navbtn next hide" id="navNext" title="下一张 (→)">›</button>
+    <div class="sbar v hide" id="sbV"><i></i></div>
+    <div class="sbar h hide" id="sbH"><i></i></div>
+  </div>
+</div>
+
+<aside class="panel" id="panel"></aside>
+<div id="toast"></div>
+
+<div id="setPop">
+  <div class="sec">
+    <div class="k">账号</div>
+    <div class="acc"><b id="setUser">—</b><a id="setLogout">退出登录</a></div>
+  </div>
+  <div class="sec">
+    <div class="k">语言</div>
+    <div class="lgrid" id="setLangs"></div>
+  </div>
+  <div class="sec">
+    <div class="k">主题</div>
+    <div id="themeSeg">
+      <button data-theme="dark">深色</button>
+      <button data-theme="light">浅色</button>
+    </div>
+  </div>
+  <div class="sec">
+    <div class="k">局域网访问</div>
+    <div class="acc"><span id="lanState" class="hint">仅本机</span><button id="lanToggle" type="button">开启</button></div>
+    <div id="lanUrl" class="hint" style="margin-top:4px;word-break:break-all"></div>
+  </div>
+  <div class="sec">
+    <div class="k">运行状态</div>
+    <div id="sysHealth" class="hint">V__APP_VERSION__</div>
+  </div>
+</div>
+
+<div id="gateWrap"><div class="gate-card" id="gateCard"></div></div>
+
+<div id="langWrap"><div class="lang-card">
+  <h2>选择语言</h2>
+  <div class="sub">选好之后，语言标志会缩进左下角的「设置」里，之后随时可以改。</div>
+  <div class="lgrid" id="langGrid"></div>
+</div></div>
+
+<script>
+window.__BOOT__ = {
+  allClasses: __ALL_CLASSES__,
+  defaultClasses: __DEFAULT_CLASSES__,
+  hasFfmpeg: __HASFFMPEG__,
+  version: "__APP_VERSION__"
+};
+</script>
+<script src="/static/js/i18n.js"></script>
+<script src="/static/js/state.js"></script>
+<script src="/static/js/canvas.js"></script>
+<script src="/static/js/panels.js"></script>
+<script src="/static/js/app.js"></script>
+</body>
+</html>

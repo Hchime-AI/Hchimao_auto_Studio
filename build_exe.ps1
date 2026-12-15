@@ -1,131 +1,160 @@
-﻿<#
-  Build Hchimao Studio V2.0.0 Windows executable (.exe) via PyInstaller.
-  Usage:
-      powershell -ExecutionPolicy Bypass -File build_exe.ps1
-      powershell -ExecutionPolicy Bypass -File build_exe.ps1 -OneFile
-      powershell -ExecutionPolicy Bypass -File build_exe.ps1 -BundleModel
-#>
+﻿# Build both Windows executables sharing one _internal runtime:
+#   - Hchimao Studio.exe     (native desktop UI via pywebview)
+#   - Hchimao Studio web.exe (local server + default browser WebUI)
 param(
-    [switch]$OneFile,
+    [switch]$SkipSetup,
     [switch]$BundleModel,
-    [switch]$ZipRelease
+    [switch]$ZipRelease,
+    [string]$OutDir = "."
 )
 
 $ErrorActionPreference = "Stop"
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
-Set-Location $root
+$Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $Root
 
-$py = Join-Path $root ".venv\Scripts\python.exe"
-if (-not (Test-Path $py)) {
-    throw "Missing .venv\Scripts\python.exe. Run setup.ps1 first."
-}
-
-Write-Host "== 1/5 Check PyInstaller ==" -ForegroundColor Cyan
-& $py -m PyInstaller --version *> $null
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "Installing pyinstaller into .venv..."
-    & $py -m pip install pyinstaller
-    if ($LASTEXITCODE -ne 0) { throw "Failed to install pyinstaller" }
-}
-
-Write-Host "== 2/5 Generate icon & version metadata ==" -ForegroundColor Cyan
-$icon = Join-Path $root "assets\icon.ico"
-if (-not (Test-Path $icon)) {
-    & $py (Join-Path $root "tools\make_icon.py")
-    if ($LASTEXITCODE -ne 0) { throw "Icon generation failed" }
-}
-
-New-Item -ItemType Directory -Force -Path (Join-Path $root "build") | Out-Null
-$verFile = Join-Path $root "build\version_info.txt"
-$verContent = @'
-VSVersionInfo(
-  ffi=FixedFileInfo(
-    filevers=(2, 0, 0, 0),
-    prodvers=(2, 0, 0, 0),
-    mask=0x3f,
-    flags=0x0,
-    OS=0x40004,
-    fileType=0x1,
-    subtype=0x0,
-    date=(0, 0)
-  ),
-  kids=[
-    StringFileInfo([
-      StringTable(
-        '040904B0',
-        [
-          StringStruct('CompanyName', 'Hchime-AI'),
-          StringStruct('FileDescription', 'Hchimao Studio - Local AI Auto Censor & Media Workbench'),
-          StringStruct('FileVersion', '2.0.0.0'),
-          StringStruct('InternalName', 'HchimaoStudio'),
-          StringStruct('LegalCopyright', 'AGPL-3.0-or-later - Hchime-AI'),
-          StringStruct('OriginalFilename', 'HchimaoStudio.exe'),
-          StringStruct('ProductName', 'Hchimao Studio'),
-          StringStruct('ProductVersion', '2.0.0.0')
-        ]
-      )
-    ]),
-    VarFileInfo([VarStruct('Translation', [1033, 1200])])
-  ]
-)
-'@
-[System.IO.File]::WriteAllText($verFile, $verContent, [System.Text.UTF8Encoding]::new($false))
-
-Write-Host "== 3/5 Build executable via PyInstaller ==" -ForegroundColor Cyan
-$distApp = Join-Path $root "dist\HchimaoStudio"
-if (Test-Path $distApp) { Remove-Item $distApp -Recurse -Force }
-
-$pyiArgs = @(
-    "-m", "PyInstaller",
-    "--noconfirm",
-    "--clean",
-    "--name", "HchimaoStudio",
-    "--paths", (Join-Path $root "app"),
-    "--icon", $icon,
-    "--version-file", $verFile,
-    "--collect-data", "imageio_ffmpeg",
-    "--collect-binaries", "onnxruntime",
-    "--hidden-import", "app_paths",
-    "--hidden-import", "censor_core",
-    "--hidden-import", "media_core",
-    "--hidden-import", "yolo_world",
-    "--hidden-import", "tokenizers"
-)
-if ($OneFile) {
-    $pyiArgs += "--onefile"
+$Py = if (Test-Path ".venv\Scripts\python.exe") {
+    (Resolve-Path ".venv\Scripts\python.exe").Path
 } else {
-    $pyiArgs += "--onedir"
+    (Get-Command python -ErrorAction Stop).Source
 }
-$pyiArgs += (Join-Path $root "app\webui.py")
 
-& $py @pyiArgs
-if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed" }
+if (-not $SkipSetup) {
+    & $Py -m pip install --upgrade pyinstaller --quiet
+}
 
-Write-Host "== 4/5 Copy license & runtime docs ==" -ForegroundColor Cyan
-$targetDir = if ($OneFile) { Join-Path $root "dist" } else { $distApp }
-foreach ($doc in @("LICENSE", "THIRD_PARTY.md", "README.md", "NOTICE-许可边界.md")) {
-    $src = Join-Path $root $doc
-    if (Test-Path $src) {
-        Copy-Item $src (Join-Path $targetDir $doc) -Force
+if (Test-Path "tools\make_icon.py") {
+    & $Py "tools\make_icon.py"
+}
+
+$TargetDir = [System.IO.Path]::GetFullPath((Join-Path $Root $OutDir))
+New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
+
+$WorkRoot = Join-Path $env:TEMP ("hchimao_pyi_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+$WorkBuild = Join-Path $WorkRoot "build"
+$WorkDist = Join-Path $WorkRoot "dist"
+New-Item -ItemType Directory -Path $WorkBuild -Force | Out-Null
+New-Item -ItemType Directory -Path $WorkDist -Force | Out-Null
+
+$SpecPath = Join-Path $WorkRoot "HchimaoStudioDual.spec"
+$ExtraModelData = if ($BundleModel -and (Test-Path "models\640m.onnx")) {
+    "datas.append((r'$Root\models\640m.onnx', 'models'))"
+} else {
+    ""
+}
+
+$SpecContent = @"
+# -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+
+datas = [(r'$Root\app\static', r'app\static')]
+datas += collect_data_files('imageio_ffmpeg')
+datas += collect_data_files('webview')
+$ExtraModelData
+binaries = collect_dynamic_libs('onnxruntime')
+
+hiddenimports = [
+    'app_paths', 'censor_core', 'media_core', 'yolo_world',
+    'auth', 'workspace', 'vision_api', 'native_dialogs',
+    'media_jobs', 'desktop', 'server', 'webui', 'web_launcher',
+    'tokenizers', 'webview', 'tkinter', 'tkinter.filedialog',
+]
+
+a_native = Analysis(
+    [r'$Root\app\webui.py'],
+    pathex=[r'$Root\app'],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    noarchive=False,
+)
+a_web = Analysis(
+    [r'$Root\app\web_launcher.py'],
+    pathex=[r'$Root\app'],
+    binaries=[],
+    datas=[],
+    hiddenimports=hiddenimports,
+    noarchive=False,
+)
+
+pyz_native = PYZ(a_native.pure)
+pyz_web = PYZ(a_web.pure)
+
+exe_native = EXE(
+    pyz_native,
+    a_native.scripts,
+    [],
+    exclude_binaries=True,
+    name='Hchimao Studio',
+    icon=r'$Root\assets\icon.ico',
+    console=False,
+    disable_windowed_traceback=False,
+)
+exe_web = EXE(
+    pyz_web,
+    a_web.scripts,
+    [],
+    exclude_binaries=True,
+    name='Hchimao Studio web',
+    icon=r'$Root\assets\icon.ico',
+    console=True,
+    disable_windowed_traceback=False,
+)
+
+coll = COLLECT(
+    exe_native,
+    exe_web,
+    a_native.binaries,
+    a_native.datas,
+    strip=False,
+    upx=False,
+    name='bundle_out',
+    contents_directory='_internal',
+)
+"@
+
+Set-Content -Path $SpecPath -Value $SpecContent -Encoding UTF8
+
+try {
+    & $Py -m PyInstaller --noconfirm --clean --distpath $WorkDist --workpath $WorkBuild $SpecPath
+    if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed" }
+
+    $BundleOut = Join-Path $WorkDist "bundle_out"
+    $InternalDst = Join-Path $TargetDir "_internal"
+    if (Test-Path -LiteralPath $InternalDst) {
+        & attrib -h -r "$InternalDst" 2>$null
+        Remove-Item -LiteralPath $InternalDst -Recurse -Force
     }
+    Move-Item -LiteralPath (Join-Path $BundleOut "_internal") -Destination $InternalDst -Force
+    foreach ($exeName in @("Hchimao Studio.exe", "Hchimao Studio web.exe")) {
+        $dstExe = Join-Path $TargetDir $exeName
+        if (Test-Path -LiteralPath $dstExe) { Remove-Item -LiteralPath $dstExe -Force }
+        Move-Item -LiteralPath (Join-Path $BundleOut $exeName) -Destination $dstExe -Force
+    }
+
+    if ($TargetDir -ne $Root) {
+        foreach ($doc in @("README.md", "LICENSE", "THIRD_PARTY.md")) {
+            $srcDoc = Join-Path $Root $doc
+            if (Test-Path $srcDoc) { Copy-Item $srcDoc (Join-Path $TargetDir $doc) -Force }
+        }
+    }
+
+    if ($ZipRelease) {
+        $DistDir = Join-Path $Root "dist"
+        New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
+        $ZipPath = Join-Path $DistDir "HchimaoStudio-V3.0.0-win64.zip"
+        Compress-Archive -Path @(
+            (Join-Path $TargetDir "Hchimao Studio.exe"),
+            (Join-Path $TargetDir "Hchimao Studio web.exe"),
+            $InternalDst,
+            (Join-Path $Root "README.md"),
+            (Join-Path $Root "LICENSE")
+        ) -DestinationPath $ZipPath -Force
+        Write-Host "Release archive -> $ZipPath"
+    }
+} finally {
+    Remove-Item -LiteralPath $WorkRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-$localModel = Join-Path $root "models\640m.onnx"
-if ($BundleModel -and (Test-Path $localModel)) {
-    $dstModels = Join-Path $targetDir "models"
-    New-Item -ItemType Directory -Force -Path $dstModels | Out-Null
-    Copy-Item $localModel (Join-Path $dstModels "640m.onnx") -Force
-    Write-Host "  Bundled models\640m.onnx into $dstModels"
-}
-
-Write-Host "== 5/5 Package release zip (optional) ==" -ForegroundColor Cyan
-if ($ZipRelease -and (-not $OneFile)) {
-    $zipPath = Join-Path $root "dist\HchimaoStudio-V2.0.0-win64.zip"
-    if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-    Compress-Archive -Path "$distApp\*" -DestinationPath $zipPath
-    Write-Host "  Created $zipPath" -ForegroundColor Green
-}
-
-$exePath = if ($OneFile) { Join-Path $root "dist\HchimaoStudio.exe" } else { Join-Path $distApp "HchimaoStudio.exe" }
-Write-Host "Build succeeded: $exePath" -ForegroundColor Green
+Write-Host "Build complete ->"
+Write-Host "  $(Join-Path $TargetDir 'Hchimao Studio.exe')"
+Write-Host "  $(Join-Path $TargetDir 'Hchimao Studio web.exe')"

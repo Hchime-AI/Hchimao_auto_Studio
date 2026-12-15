@@ -1,21 +1,27 @@
-﻿param([int[]]$Ports = @(8080,8081,8090,8091,8092))
+﻿param([int[]]$Ports = @(8080, 8081, 8090, 8091, 8092))
+
+$ExeNames = @("Hchimao Studio.exe", "Hchimao Studio web.exe", "HchimaoStudio.exe")
+$ProcStems = @("Hchimao Studio", "Hchimao Studio web", "HchimaoStudio")
 
 function Get-Targets {
     $list = @()
-    # 1) 命令行里带 webui.py 的 python 进程，或打包后的 HchimaoStudio.exe
     try {
-        $list += Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='HchimaoStudio.exe'" |
-                 Where-Object { $_.Name -eq 'HchimaoStudio.exe' -or $_.CommandLine -like '*webui.py*' } |
-                 Select-Object -ExpandProperty ProcessId
-    } catch { }
-    # 2) 占着这些端口的 python / HchimaoStudio 进程
+        $list += Get-CimInstance Win32_Process |
+            Where-Object {
+                ($ExeNames -contains $_.Name) -or
+                ($_.Name -eq "python.exe" -and ($_.CommandLine -like "*webui.py*" -or $_.CommandLine -like "*web_launcher.py*"))
+            } |
+            Select-Object -ExpandProperty ProcessId
+    } catch {}
     foreach ($p in $Ports) {
         try {
             foreach ($c in Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction Stop) {
                 $pr = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue
-                if ($pr -and ($pr.ProcessName -like 'python*' -or $pr.ProcessName -eq 'HchimaoStudio')) { $list += $c.OwningProcess }
+                if ($pr -and ($pr.ProcessName -like "python*" -or ($ProcStems -contains $pr.ProcessName))) {
+                    $list += $c.OwningProcess
+                }
             }
-        } catch { }
+        } catch {}
     }
     return ($list | Where-Object { $_ } | Sort-Object -Unique)
 }
@@ -27,26 +33,19 @@ for ($round = 1; $round -le 2; $round++) {
     foreach ($procId in $targets) {
         & taskkill.exe /PID $procId /T /F *> $null
         if ($LASTEXITCODE -eq 0) {
-            Write-Host ("  [已结束] PID " + $procId)
-        } else {
-            if ($round -eq 2) {
-                Write-Host ("  [跳过] PID " + $procId + " 需要管理员权限")
-                $stuck += $procId
-            }
+            Write-Host ("  [Stopped] PID " + $procId)
+        } elseif ($round -eq 2) {
+            Write-Host ("  [Skipped] PID " + $procId + " (requires elevated prompt)")
+            $stuck += $procId
         }
     }
-    Start-Sleep -Milliseconds 800
+    Start-Sleep -Milliseconds 600
 }
 
 $left = Get-Targets
-if (-not $left -and $stuck.Count -eq 0) { Write-Host "  没有发现旧实例" }
-if ($stuck.Count -gt 0) {
-    Write-Host ("  这些进程没权限结束：" + (($stuck | Sort-Object -Unique) -join ", ") + "，请用管理员运行「清理所有实例(管理员).bat」")
-}
+if (-not $left -and $stuck.Count -eq 0) { Write-Host "  No running instances found." }
 if ($left) {
-    $desc = @()
-    foreach ($id in $left) { $desc += ("PID " + $id) }
-    Write-Host ("  复查仍有实例存活：" + ($desc -join ", "))
+    Write-Host ("  Remaining PIDs: " + ($left -join ", "))
 } else {
-    Write-Host "  复查：项目端口已全部释放"
+    Write-Host "  All studio ports are clear."
 }

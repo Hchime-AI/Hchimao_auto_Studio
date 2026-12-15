@@ -1,20 +1,18 @@
-# 模型权重：体积大，运行时按需下载，不进仓库
+# Runtime weights & cache
 *.onnx
 models/**
 yolo_world/**
 NudeNet/**
-
-# 运行期数据（工作区副本、缩略图、导出临时文件、回收站、账号）
 cache/**
 backups/**
 
-# Python
+# Python & IDE
 __pycache__/
 *.py[cod]
 .venv/
 venv/
 
-# 临时 / 调试产物
+# Scratch / temporary
 _tmp/
 _ep*/
 _*.js
@@ -22,13 +20,16 @@ _shot-*.png
 *.part
 *.webm
 *.zip
+*.mp4
 
-# 打包构建产物
+# Build & local executables
 build/
 dist/
+_internal/
 *.spec
+*.exe
 
-# 系统
+# OS metadata
 Thumbs.db
 Desktop.ini
 .DS_Store

@@ -1,72 +1,79 @@
-# Hchimao Studio V2.0.0
+# Hchimao Studio V3.0.0
 
 [![CI](https://github.com/Hchime-AI/Hchimao_auto_Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/Hchime-AI/Hchimao_auto_Studio/actions/workflows/ci.yml)
 [![License: AGPL v3+](https://img.shields.io/badge/License-AGPL%20v3%2B-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776ab.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d4.svg)](#quick-start)
 
-A local workbench for automatic image and video censoring, manual touch-up, batch watermarking, cover creation, and file sorting. It runs as a standalone Windows `.exe` or a Python local web service (`http://127.0.0.1:port`). All detection and rendering happen on your machine; network access is only used to download model weights on first run if they are not already on disk.
+A local workbench for automatic image and video censoring, prompt-guided Vision detection (local ONNX or external Vision APIs), manual canvas editing, batch watermarking, cover composition, and file ordering. Runs as a standalone Windows desktop app (`HchimaoStudio.exe` via `pywebview`) or a Python local server (`http://127.0.0.1:port`).
 
-**Author**: Hchime-AI · **Version**: V2.0.0 · **License**: AGPL-3.0-or-later ([LICENSE](LICENSE))
+**Author**: Hchime-AI · **Version**: V3.0.0 · **License**: AGPL-3.0-or-later ([LICENSE](LICENSE))
 
 ---
 
 > ### Initial Registration Code: `Hchime-ai`
 >
-> Local account registration uses a fixed registration code (`Hchime-ai`). Enter `Hchime-ai` in the Registration Code field when creating a local account on first launch.
+> Local account registration uses a fixed registration code (`Hchime-ai`). Enter `Hchime-ai` in the Invite Code field when creating a local account on first launch.
+
+---
+
+## Screenshots
+
+| File Manager (Native Picker & Quick Roots) | AI Edit (Local ONNX + Prompt Censoring) |
+|---|---|
+| ![Files Panel](docs/screenshots/01-files.png) | ![AI Edit Local & Prompt](docs/screenshots/02-ai-edit.png) |
+
+| AI Edit (Vision API Presets & Coord Mapping) | Manual Editor (Brush & Touch-up) |
+|---|---|
+| ![Vision API Adapters](docs/screenshots/03-vision-api.png) | ![Manual Brush Editor](docs/screenshots/04-manual-editor.png) |
+
+| Batch Watermark (Multi-Layer Workbench) | Order Tool (Reorder, _01 Rename & Batch) |
+|---|---|
+| ![Batch Watermark](docs/screenshots/05-watermark.png) | ![Order & Rename](docs/screenshots/06-order.png) |
 
 ---
 
 ## Features
 
-### 1. File Browser
-Browse any local folder path with folder and image thumbnails:
-- Click folders to navigate or `Up` to go to the parent directory.
-- Select individual images (supports Shift-range selection and Select All) or import the whole folder.
-- Importing copies selected files into `cache/mirror/` and leaves your original files untouched.
+### 1. File Manager
+Browse local storage without typing paths manually:
+- **Native OS Pickers**: One-click **Pick folder** and **Pick & import images** buttons directly via native Windows dialogs.
+- **Quick Locations**: Instant shortcuts for Desktop, Pictures, Downloads, and local drive letters (`C:`, `D:`, `E:`, ...), alongside manual path input, `Up`, and `Refresh`.
+- Importing copies selected images into `cache/mirror/` while leaving your originals untouched.
 
 ### 2. Workspace
-Imported files are organized into timestamped batch folders under `cache/mirror/`:
-- Check folders to include them in the AI Edit, Manual Edit, Watermark, Cover, and Sort views.
+Imported files live inside timestamped batch folders under `cache/mirror/`:
+- Toggle folders on/off to feed AI Edit, Manual Edit, Watermark, Cover, and Order views.
 - Rename or clear workspace copies without affecting source files.
-- Export as ZIP (`Export censored`, `Export all edits`, or `Export sorted package`), defaulting to the workspace name.
-- If the workspace has been sorted, exported files are flattened into a single numbered sequence; otherwise batch subfolders are preserved.
+- Export results as ZIP (`Export censored` or `Export all edits`), preserving order when sorted.
 
-### 3. AI Censor (Batch)
-Runs `NudeNet` (`640m.onnx`, CPU inference via ONNX Runtime) with 18 selectable classes, plus optional `YOLO-World` open-vocabulary detection for custom English keywords:
-- **Modes**: Mosaic, Gaussian blur, solid color fill, or image stamp (scaled to cover each box).
-- **Controls**: Strength, box margin expansion, confidence threshold, and inference resolution (`320 / 640 / 960 / 1280`).
-- **GIF & Video**: Frame-by-frame censoring with periodic detection reuse and `ffmpeg` encoding (via bundled `imageio-ffmpeg` when available).
+### 3. AI Edit (Local ONNX + Prompt + Vision APIs)
+Flexible detection engine switcher inside AI Edit:
+- **Recommended Local Models**:
+  - `NudeNet + YOLO-World (Hybrid)`: combines checked NSFW body categories with arbitrary targets from the Prompt box.
+  - `NudeNet 640m`: 18-class offline CPU ONNX detector.
+  - `YOLO-World v2-s`: open-vocabulary prompt detector with 1-click download (`Download YOLO-World`).
+  - `Custom Local ONNX`: import your own `.onnx` detector (`Import .onnx`) and run immediately.
+- **Vision API Presets**: Built-in adapters for **OpenAI (`gpt-4o-mini` / `gpt-4o`)**, **Qwen-VL (DashScope)**, **Google Gemini Vision**, **Ollama Local Vision**, **OpenRouter**, and any **Custom OpenAI-Compatible** `/v1/chat/completions` endpoint, with coordinate normalization (`0..1000`, `0..1`, `pixels`) and live **Test API** verification.
+- **Prompt Region Censoring**: Type natural tags/prompts (bilingual CN/EN supported, e.g. `face, watermark, tattoo, license plate, 二维码`) or click quick-tag chips to decide which regions get censored.
+- **Styles & Media**: Mosaic, Gaussian blur, solid fill, or image stamp; strength, margin, confidence threshold, resolution (`320/640/960/1280`), plus CLI/API support for GIF & video via `ffmpeg`.
 
 ### 4. Manual Editor
-Canvas brush editor for patching missed areas or censoring manually:
-- **Brushes**: Solid color, grid-aligned mosaic, feathered Gaussian blur, local image sticker, and eraser (erases manual strokes only without touching the AI layer).
-- Per-image stroke history with undo/redo.
+Clean canvas brush editor:
+- Solid color, grid-aligned mosaic, feathered Gaussian blur, image stamp, and eraser (erases manual strokes only).
+- Per-image undo/redo (`Ctrl+Z` / `Ctrl+Shift+Z`) and instant thumbnail preview updates.
 
 ### 5. Batch Watermark
-Shares the active workspace selection with the censoring tools:
-- **Templates**: Corner preset, draggable single corner, diagonal tile, scrolling, and bouncing preview.
-- Font family, color, and opacity carry across templates.
-- Watermarks are committed as layers: applying adds a layer without overwriting previously committed layers, and individual layers can be edited or deleted from the sidebar list.
+- Corner Snap, Free Drag, Diagonal Tile, Scrolling Marquee, and Bouncing templates.
+- Commit multiple independent watermark layers per image, edit or delete individual layers, and export marked images cleanly.
 
 ### 6. Cover Tool
-Create a copy (`<name>_cover` / `<name>_封面.png`) with cover overlays while keeping the edited workspace image intact:
-- Title and subtitle with quick preset labels, alignment, size, and background dimming gradient.
-- Color filters (none, warm, cool, mono, vivid, film, soft blur) and optional platform badges.
+- Overlay styled titles, subtitles, color filters, and custom platform badges, saving a copy (`<name>_cover.png`) while keeping the edited workspace image intact.
 
-### 7. Sort & Rename
-Available in the `All` grid view:
-- Drag-and-drop single or multi-selected cards, or use Top / Up / Down / Bottom controls.
-- Confirming sort renames files on disk in sequence (`name_01.png`, `name_02.png`, ...).
-- Double-click a card filename to rename inline, batch-rename with prefix/start/padding, or soft-delete to `cache/trash/` with undo/redo.
-
----
-
-## Accounts & Languages
-
-- **Local accounts**: Stored locally in `cache/auth/users.json` using salted `PBKDF2-HMAC-SHA256` hashes (120,000 iterations).
-- **UI languages**: Supports Simplified Chinese, Traditional Chinese, Japanese, English, Korean, and Russian via `Settings` in the bottom-left corner.
-- **Settings popup**: Shows runtime status (`V2.0.0`, `EXE`/`PY`, loaded model, FFmpeg availability) and includes a one-click LAN access toggle.
+### 7. Order & Batch Rename
+- Drag-and-drop cards (or multi-selected groups) and use Top / Up / Down / Bottom controls.
+- Double-click any card filename to rename inline, batch-rename sequentially (`Prefix + Index`), or apply `_01, _02...` order naming cleanly on disk.
+- Soft-delete to `cache/trash/` with undo/redo (`Ctrl+Z` / `Ctrl+Shift+Z`).
 
 ---
 
@@ -74,71 +81,58 @@ Available in the `All` grid view:
 
 ```text
 .
+├── Hchimao Studio.exe       Native desktop launcher (pywebview)
+├── Hchimao Studio web.exe   Web browser launcher
 ├── app/
-│   ├── webui.py          HTTP server and single-file WebUI
-│   ├── censor_core.py    ONNX detection and four censoring renderers
-│   ├── yolo_world.py     Optional YOLO-World open-vocabulary detector
-│   ├── media_core.py     GIF and video frame processing
-│   ├── auto_censor.py    CLI entry point
-│   ├── app_paths.py      Path resolution (source vs. EXE), downloads, Unicode I/O
-│   ├── check_deps.py     Environment and dependency checker
-│   └── selftest.py       End-to-end self-test suite
-├── tests/                Lightweight unit tests for CI (no weights required)
-├── models/               ONNX weights (not committed; downloaded on first run)
-├── cache/                Runtime data (workspace copies, thumbnails, exports, auth)
-├── tools/                start.ps1, cleanup.ps1, make_icon.py
-├── docs/                 Developer notes and licensing docs
-├── build_exe.ps1         PyInstaller build script for Windows .exe
-├── 启动打码工作台.bat     Windows source launcher
-├── 清理所有实例(管理员).bat
+│   ├── webui.py             CLI entry point & compatibility façade
+│   ├── web_launcher.py      Web browser launcher entry point
+│   ├── server.py            HTTP router and API handlers
+│   ├── auth.py              Local PBKDF2-HMAC-SHA256 auth & session store
+│   ├── workspace.py         Mirror workspace, sorting, renaming, trash, thumbnails
+│   ├── vision_api.py        Local/API model catalog, prompt normalization & bbox parser
+│   ├── native_dialogs.py    Native OS file/folder pickers & quick roots
+│   ├── media_jobs.py        Background GIF/video censoring jobs & stamp assets
+│   ├── desktop.py           Native pywebview window launcher with browser fallback
+│   ├── censor_core.py       ONNX detection and four censoring renderers
+│   ├── yolo_world.py        YOLO-World open-vocabulary ONNX detector
+│   ├── media_core.py        GIF and video frame processing
+│   ├── auto_censor.py       CLI entry point
+│   ├── app_paths.py         Path resolution (source vs. EXE), downloads, Unicode I/O
+│   └── static/              Frontend UI (index.html, css/style.css, js/*.js)
+├── tests/                   Unit tests (syntax, core, auth, workspace, vision API)
+├── models/                  ONNX weights (downloaded locally or imported via UI)
+├── cache/                   Runtime data (workspace copies, thumbnails, auth, vision config)
+├── tools/                   cleanup.ps1, make_icon.py
+├── docs/                    Developer notes
+├── build_exe.ps1            Builds both Windows EXEs sharing _internal/
 ├── CHANGELOG.md
-├── CONTRIBUTING.md
-├── SECURITY.md
-├── THIRD_PARTY.md
 └── README.md
 ```
 
 ---
 
-## Requirements
-
-- **OS**: Windows 10 / 11 (CPU inference; no GPU required)
-- **Python (source mode)**: Python 3.9+ (tested with 3.11)
-- **Packages**: `numpy`, `opencv-python`, `onnxruntime`, `Pillow`, `imageio-ffmpeg`, `tokenizers` (optional, for YOLO-World)
-
-### Model Weights
-
-`640m.onnx` (~99 MB) is not stored in git. On first run, the app downloads it automatically to `models/640m.onnx` from:
-- Official NudeNet Release: `https://github.com/notAI-tech/NudeNet/releases/download/v3.4-weights/640m.onnx`
-- Mirror: `https://hf-mirror.com/zhangsongbo365/nudenet_onnx/resolve/main/640m.onnx`
-
-You can also download `640m.onnx` manually and place it in `models/`.
-
----
-
 ## Quick Start
 
-### Option A: Windows Executable (`.exe`)
+### Option A: Windows Executables
 
-Download `HchimaoStudio-V2.0.0-win64.zip` from [Releases](https://github.com/Hchime-AI/Hchimao_auto_Studio/releases), extract it, and run `HchimaoStudio.exe`:
-- Automatically picks an open port starting at `8090` and opens your browser.
-- Stores `models/` and `cache/` next to `HchimaoStudio.exe` (or at `HCHIMAO_HOME` if set).
+Run either executable directly from the project folder (or extract the release ZIP):
+- **`Hchimao Studio.exe`**: Opens the integrated desktop window (`pywebview`).
+- **`Hchimao Studio web.exe`**: Starts the local HTTP server and opens the UI in your default web browser.
+- Stores `models/` and `cache/` right alongside the executables (or at `HCHIMAO_HOME` if set).
 
-To build the executable locally:
+To rebuild both executables locally:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build_exe.ps1
-# Optional: bundle models\640m.onnx and create a release zip
-powershell -ExecutionPolicy Bypass -File build_exe.ps1 -BundleModel -ZipRelease
 ```
 
 ### Option B: Run from Source
 
-Double-click `启动打码工作台.bat`, or run manually:
-
 ```powershell
 powershell -ExecutionPolicy Bypass -File setup.ps1
 .venv\Scripts\python.exe app\webui.py 8090 --open
+# Desktop window mode:
+.venv\Scripts\python.exe app\webui.py 8090 --desktop
 # Allow LAN access:
 .venv\Scripts\python.exe app\webui.py 8090 --lan
 ```
@@ -147,9 +141,7 @@ powershell -ExecutionPolicy Bypass -File setup.ps1
 
 ```powershell
 python app\auto_censor.py image.jpg --mode mosaic --strength 35 --margin 15
-python app\auto_censor.py a.jpg b.png --mode solid --color ff0000
-python app\auto_censor.py a.jpg --mode img --stamp stamp.png
-python app\auto_censor.py a.jpg --world "gun,face"
+python app\auto_censor.py a.jpg --world "face,tattoo,watermark"
 python app\auto_censor.py --list-classes
 ```
 
@@ -158,29 +150,17 @@ python app\auto_censor.py --list-classes
 ## Testing
 
 ```powershell
-# Unit tests (no model weights required)
+# Unit tests (no weights required)
 python -m unittest discover -s tests -v
 
-# Full end-to-end self-test (60 checks; requires models/640m.onnx)
+# Full end-to-end self-test (requires models/640m.onnx)
 python app\selftest.py
 ```
 
 ---
 
-## Troubleshooting
-
-| Symptom | What to Check |
-|---|---|
-| Page does not open | Port may be occupied; run `清理所有实例(管理员).bat` or pass a port number |
-| Changes not visible after update | Hard-refresh in browser (`Ctrl+F5`) |
-| Detection has no effect | Verify `models\640m.onnx` exists and dependencies are installed |
-| Manual strokes missing in export | Use `Export all edits` rather than downloading only the raw view |
-| `DLL load failed` | Reinstall `onnxruntime` / `opencv-python` matching your Python version |
-
----
-
 ## License & Attribution
 
-- **Main application**: Hchimao Studio V2.0.0 by **Hchime-AI**, licensed under **AGPL-3.0-or-later** ([LICENSE](LICENSE)).
-- **Third-party libraries**: ONNX Runtime (MIT), OpenCV (Apache-2.0), Pillow (HPND), NumPy (BSD-3-Clause), tokenizers (Apache-2.0), imageio-ffmpeg (BSD-2-Clause). See [THIRD_PARTY.md](THIRD_PARTY.md).
-- **Detection model**: Uses [NudeNet](https://github.com/notAI-tech/NudeNet) ONNX weights (AGPL-3.0) for local inference without modifying the model architecture.
+- **Main application**: Hchimao Studio V3.0.0 by **Hchime-AI**, licensed under **AGPL-3.0-or-later** ([LICENSE](LICENSE)).
+- **Third-party libraries**: ONNX Runtime, OpenCV, Pillow, NumPy, tokenizers, imageio-ffmpeg, pywebview. See [THIRD_PARTY.md](THIRD_PARTY.md).
+- **Detection models**: Uses [NudeNet](https://github.com/notAI-tech/NudeNet) and optional [YOLO-World](https://github.com/AILab-CVC/YOLO-World) ONNX weights locally.

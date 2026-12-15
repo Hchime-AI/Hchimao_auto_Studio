@@ -2,6 +2,27 @@
 
 All notable changes to **Hchimao Studio** are documented in this file.
 
+## [3.0.0] - 2026-12-15
+
+### Added
+- **Unified AI Edit (Local ONNX + Prompt + Any Vision API)**:
+  - Switch between **Local Model** (`NudeNet + YOLO-World Hybrid`, `NudeNet 640m`, `YOLO-World v2-s`, `Custom Local ONNX`) and **Vision API** presets (`OpenAI`, `Qwen-VL`, `Google Gemini`, `Ollama`, `OpenRouter`, `Custom OpenAI-Compatible`).
+  - Added a dedicated **Prompt** textbox with bilingual Chinese/English term mapping and quick-tag chips to drive prompt-based region censoring immediately after importing or selecting any model.
+  - Added 1-click YOLO-World download (`POST /api/vision/prepare`) and custom `.onnx` model import (`models/custom/`) supporting generic YOLO/NudeNet ONNX output tensors.
+  - Added Vision API connection test (`POST /api/vision/test`) and coordinate normalization (`0..1000`, `0..1`, `pixel`) in `app/vision_api.py`.
+- **Native File & Folder Picker in File Manager**:
+  - Added **Pick folder** and **Pick & import images** native OS dialogs (`POST /api/fs/pick`, `app/native_dialogs.py`) plus **Quick locations** (`Desktop`, `Pictures`, `Downloads`, drive letters via `GET /api/fs/roots`).
+  - Direct multi-file import via `POST /api/workspace/import-paths`.
+- **Modular Architecture**:
+  - Split the 5,292-line `app/webui.py` monolith into clean backend modules (`auth.py`, `workspace.py`, `vision_api.py`, `native_dialogs.py`, `media_jobs.py`, `desktop.py`, `server.py`, plus `webui.py` compatibility façade) and static frontend files (`app/static/index.html`, `css/style.css`, `js/{i18n,state,canvas,panels,app}.js`).
+- **Desktop Window Packaging (`pywebview` + `--windowed`)**:
+  - `HchimaoStudio.exe` launches in a native desktop window via `pywebview` by default (`--web` for browser mode, `--no-browser` for headless server mode).
+
+### Fixed
+- **Order Panel Cleanup**: Fixed dead `node.for;` typo, fixed copy-pasted watermark toast alerts on delete/batch-rename, removed redundant rename block #3 and contradictory `_1` vs `_01` instructions, and made `Apply order & rename` work cleanly without requiring a manual package name first.
+- **Manual Brush Panel Cleanup**: Removed duplicate `Export censored / Export all` controls wedged between `Brush size` and `Grain`.
+- **Complete 6-Language i18n**: Translated all 18 NudeNet category chips, watermark presets, card badges, LAN status labels, and panel hints across `zh-CN`, `zh-TW`, `ja`, `en`, `ko`, and `ru`, and fixed the undefined `tr()` reference in Settings LAN status.
+
 ## [2.0.0] - 2026-12-15
 
 ### Added
