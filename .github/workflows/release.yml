@@ -1,0 +1,54 @@
+name: Release Windows EXE
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy opencv-python-headless onnxruntime pillow tokenizers imageio-ffmpeg pyinstaller
+
+      - name: Run unit tests & syntax checks
+        run: |
+          python -c "import ast, glob, io; [ast.parse(io.open(p, encoding='utf-8').read(), filename=p) for p in glob.glob('app/*.py') + glob.glob('tests/*.py')]"
+          python -c "import re, io; h=io.open('app/webui.py', encoding='utf-8').read(); m=re.search(r'<script>([\s\S]*?)</script>', h); io.open('_ci_check.js', 'w', encoding='utf-8').write(m.group(1))"
+          node --check _ci_check.js
+          python -m unittest discover -s tests -v
+
+      - name: Build HchimaoStudio.exe
+        shell: pwsh
+        run: |
+          python tools/make_icon.py
+          pyinstaller --noconfirm --clean --onedir --name HchimaoStudio --paths app --icon assets/icon.ico --collect-data imageio_ffmpeg --collect-binaries onnxruntime --hidden-import app_paths --hidden-import censor_core --hidden-import media_core --hidden-import yolo_world --hidden-import tokenizers app/webui.py
+          foreach ($doc in @("LICENSE", "THIRD_PARTY.md", "README.md", "NOTICE-许可边界.md")) {
+            if (Test-Path $doc) { Copy-Item $doc "dist/HchimaoStudio/$doc" -Force }
+          }
+          $tag = "${{ github.ref_name }}"
+          Compress-Archive -Path "dist/HchimaoStudio/*" -DestinationPath "dist/HchimaoStudio-$tag-win64.zip"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/HchimaoStudio-${{ github.ref_name }}-win64.zip
+          generate_release_notes: true
