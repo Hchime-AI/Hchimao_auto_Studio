@@ -183,6 +183,11 @@ try:
     code, j = call("GET", "/api/workspace")
     check("登录后可读工作区", code == 200 and "dirs" in j, str(j))
 
+    code, j = call("GET", "/api/health")
+    check("健康检查接口返回 V2.0.0",
+          code == 200 and j.get("ok") and j.get("version") == webui.APP_VERSION and j.get("model_ready"),
+          str(j)[:160])
+
     # 4 ----------------------------------------------------------- 推理接口
     banner("4. /infer 推理与输出格式")
     code, j = call("POST", "/infer", raw)
@@ -314,6 +319,14 @@ try:
     check("CLI 处理图片成功",
           r.returncode == 0 and "已处理" in r.stdout, (r.stdout + r.stderr)[-300:])
     check("CLI 生成输出文件", (tdir / "in_censored.jpg").exists())
+
+    src_cn = tdir / "中文测试图.png"
+    src_cn.write_bytes(payload)
+    r = subprocess.run([sys.executable, "auto_censor.py", str(src_cn), "--mode", "mosaic"],
+                       capture_output=True, text=True)
+    check("CLI 支持中文路径图片",
+          r.returncode == 0 and (tdir / "中文测试图_censored.jpg").exists(),
+          (r.stdout + r.stderr)[-300:])
 
     r = subprocess.run([sys.executable, "auto_censor.py", "--mode", "bad"],
                        capture_output=True, text=True)

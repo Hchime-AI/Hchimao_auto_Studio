@@ -67,6 +67,7 @@ docs/               文档
 |---|---|---|
 | GET | `/` | 返回 `INDEX_HTML`（`Cache-Control: no-store`） |
 | GET | `/api/auth/state` | 是否已注册 / 当前是否已登录 / 当前用户 |
+| GET | `/api/health` | 运行态健康检查（版本、模型、FFmpeg、LAN 状态） |
 | GET | `/api/workspace` | 工作区元信息：目录列表、已启用、顺序、是否排过序 |
 | GET | `/api/wsfiles?dirs=a\|b` | 按启用目录递归列出图片 |
 | GET | `/api/fs`、`/api/wsbrowse` | 本地目录浏览（仓库页） |
@@ -209,8 +210,8 @@ cache/backups_webui/        历史版本快照（回滚用，可删）
 
 1. 改 `webui.py` 后：`python -c "import ast,io;ast.parse(io.open('app/webui.py',encoding='utf-8').read())"`
 2. 前端部分：把 `<script>` 抽出来跑 `node --check`（`selftest.py` 不检查语法，只跑行为）
-3. 跑一遍 `python app/selftest.py`，58 项应全绿
-4. 版本号三处同步：`webui.py` 的 `APP_VERSION`、`INDEX_HTML` 里的 `<title>`、`README.md` 标题
+3. 跑一遍 `python app/selftest.py`，60 项应全绿；轻量单元测试跑 `python -m unittest discover -s tests`
+4. 版本号三处同步：`webui.py` 的 `APP_VERSION`、`INDEX_HTML` 里的 `<title>`、`README.md` 标题（以及 `build_exe.ps1` 的 PE 版本元数据）
 5. 别在 `do_POST` / `do_GET` 里写 `import xxx` 或 `np = ...` 这种局部名——函数体内出现同名赋值
    会让整个函数里的模块名变局部变量，之前 `quote` 和 `np` 都踩过这个坑
 

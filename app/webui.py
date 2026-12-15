@@ -4,36 +4,49 @@
 # 前端: AI 模式（批量图片/GIF/视频，手动点击开始）/ 手动模式（画笔编辑器，可叠加 AI 预打码）
 import base64
 import hashlib
+import hmac
 import io
 import json
 import os
 import secrets
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import uuid
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, quote
 
 APP_NAME = "Hchimao Studio"
-APP_VERSION = "1.5.0"
+APP_VERSION = "2.0.0"
 
 import cv2
 import numpy as np
 
+from app_paths import get_app_root, is_frozen
 from censor_core import (Detector, LABELS, DEFAULT_CLASSES,
                          ALLOWED_RESOLUTIONS, build_cfg, censor_regions, ensure_model)
 from media_core import process_gif, process_video, _find_ffmpeg
-from yolo_world import (normalize_world_classes, expand_words,
+from yolo_world import (DETECTOR_PATH as YW_DET_PATH,
+                        TEXT_MODEL_PATH as YW_TXT_PATH,
+                        TOKENIZER_PATH as YW_TOK_PATH,
+                        normalize_world_classes, expand_words,
                         get_world_detector, WORLD_RESOLUTION, WORLD_PREFIX)
 
-ensure_model()
-detector = Detector()  # 640m @ 640，每次请求可按参数切换推理分辨率
+DETECTOR_ERROR = ""
+try:
+    ensure_model()
+    detector = Detector()  # 640m @ 640，每次请求可按参数切换推理分辨率
+except Exception as _det_exc:
+    detector = None
+    DETECTOR_ERROR = str(_det_exc)
 HAS_FFMPEG = _find_ffmpeg() is not None
+SERVER_REF = None
 
 
 def _detect_combined(img, cfg):
@@ -44,6 +57,8 @@ def _detect_combined(img, cfg):
     模型缺失/下载失败抛 RuntimeError（由调用方转为任务失败并提示用户）。
     返回 (合并检测结果, 启用的 WORLD 类别标识列表)。
     """
+    if detector is None:
+        raise RuntimeError(DETECTOR_ERROR or "打码模型未就绪，请检查 models/640m.onnx")
     detector.resolution = cfg["res"]
     detections = detector.detect(img, conf=cfg["conf"])
     world_words = cfg.get("world_classes") or []
@@ -75,7 +90,7 @@ except Exception:
     pass
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-APP_ROOT = os.path.dirname(APP_DIR)          # 程序根目录（app/ 的上一级）
+APP_ROOT = get_app_root(__file__)          # 程序根目录（exe 所在目录或仓库根目录）
 CACHE_DIR = os.path.join(APP_ROOT, "cache")
 MIRROR_DIR = os.path.join(CACHE_DIR, "mirror")
 THUMB_DIR = os.path.join(CACHE_DIR, "thumbs")
@@ -135,7 +150,7 @@ def _pwd_ok(pwd, rec):
         _, it, salt, want = (rec or "").split("$")
         h = hashlib.pbkdf2_hmac("sha256", (pwd or "").encode("utf-8"),
                                 salt.encode("utf-8"), int(it))
-        return base64.b64encode(h).decode() == want
+        return hmac.compare_digest(base64.b64encode(h).decode(), want)
     except Exception:
         return False
 
@@ -296,12 +311,23 @@ def _ws_restore(token):
     man = _auth_load(os.path.join(base, "manifest.json"), None)
     if not isinstance(man, dict):
         return []
-    root = os.path.join(MIRROR_DIR, man.get("ws", ""))
+    root = os.path.abspath(os.path.join(MIRROR_DIR, man.get("ws", "")))
+    mirror_abs = os.path.abspath(MIRROR_DIR)
+    try:
+        if os.path.commonpath([os.path.normcase(root), os.path.normcase(mirror_abs)]) != os.path.normcase(mirror_abs):
+            return []
+    except ValueError:
+        return []
     out = []
     for it in man.get("items", []):
         rel = it.get("rel", "").replace("\\", "/")
-        srcf = os.path.join(base, "files", rel.replace("/", os.sep))
-        dst = os.path.join(root, rel.replace("/", os.sep))
+        srcf = os.path.abspath(os.path.join(base, "files", rel.replace("/", os.sep)))
+        dst = os.path.abspath(os.path.join(root, rel.replace("/", os.sep)))
+        try:
+            if os.path.commonpath([os.path.normcase(dst), os.path.normcase(root)]) != os.path.normcase(root):
+                continue
+        except ValueError:
+            continue
         if not os.path.isfile(srcf):
             continue
         try:
@@ -639,7 +665,8 @@ def _thumb(path, width=420):
         ("%s|%s|%s" % (path, mtime, width)).encode("utf-8", "ignore")).hexdigest() + ".jpg")
     if os.path.exists(disk):
         try:
-            data = open(disk, "rb").read()
+            with open(disk, "rb") as fh:
+                data = fh.read()
             with THUMB_LOCK:
                 if len(THUMB_RAM) < THUMB_RAM_MAX:
                     THUMB_RAM[key] = data
@@ -663,7 +690,8 @@ def _thumb(path, width=420):
             for k in list(THUMB_RAM)[:40]:
                 THUMB_RAM.pop(k, None)
     try:
-        open(disk, "wb").write(data)
+        with open(disk, "wb") as fh:
+            fh.write(data)
     except OSError:
         pass
     return data
@@ -713,14 +741,30 @@ def _lan_ips():
 
 
 def _restart_with_mode(mode):
-    """LAN 模式切换：用 os.execv 替换自身进程（同端口、不同绑定），
-    旧进程随即退出，避免新旧进程争抢端口。"""
-    import os as _os
-    python = sys.executable
-    args = [python, _os.path.abspath(__file__), str(CURRENT_PORT)]
+    """LAN 模式切换：释放端口并拉起新实例（兼容源码与打包 exe）。"""
+    exe = sys.executable
+    args = [exe] if is_frozen() else [exe, os.path.abspath(__file__)]
+    args.append(str(CURRENT_PORT))
     if mode == "lan":
         args.append("--lan")
-    _os.execv(python, args)   # 替换当前进程，不会返回
+    if is_frozen():
+        args.append("--no-browser")
+
+    def _spawn_and_exit():
+        time.sleep(0.15)
+        if SERVER_REF is not None:
+            try:
+                SERVER_REF.shutdown()
+                SERVER_REF.server_close()
+            except Exception:
+                pass
+        popen_kw = {}
+        if os.name == "nt":
+            popen_kw["creationflags"] = getattr(subprocess, "CREATE_NEW_CONSOLE", 0) if is_frozen() else 0
+        subprocess.Popen(args, **popen_kw)
+        os._exit(0)
+
+    threading.Thread(target=_spawn_and_exit, daemon=True).start()
 
 
 # ---------------- 遮挡图片素材（图片打码模式） ----------------
@@ -749,6 +793,8 @@ def _media_worker(job_id, data, kind, cfg, stamp):
         if enabled_world and cfg["classes"] is not None:
             cfg["classes"] = list(cfg["classes"]) + enabled_world
         cfg["world_classes"] = world_words
+        if detector is None:
+            raise RuntimeError(DETECTOR_ERROR or "打码模型未就绪")
         detector.resolution = cfg["res"]
         if kind == "gif":
             out, ext, info = process_gif(data, cfg, detector, stamp=stamp,
@@ -803,7 +849,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Hchimao Studio V1.5.0</title>
+<title>Hchimao Studio V2.0.0</title>
 <style>
 :root{
   --bg:#0c0f13; --panel:#12161c; --panel2:#181d25; --line:#242b36; --line2:#333c4a;
@@ -971,7 +1017,7 @@ input[type=text]{width:100%;background:var(--panel2);border:1px solid var(--line
        font-size:12px;opacity:0;pointer-events:none;transition:.2s;z-index:99}
 #toast.on{opacity:1}
 
-/* ===== 账号闸门 / 语言 / 设置（V1.5.0）===== */
+/* ===== 账号闸门 / 语言 / 设置（V2.0.0）===== */
 #gateWrap{position:fixed;inset:0;z-index:200;display:none;align-items:center;justify-content:center;
   background:radial-gradient(1100px 560px at 32% 8%,rgba(110,231,196,.10),transparent 62%),var(--bg)}
 #gateWrap.on{display:flex}
@@ -1114,6 +1160,15 @@ input[type=text]{width:100%;background:var(--panel2);border:1px solid var(--line
       <button data-theme="light">浅色</button>
     </div>
   </div>
+  <div class="sec">
+    <div class="k">局域网访问</div>
+    <div class="acc"><span id="lanState" class="hint">仅本机</span><button id="lanToggle" type="button">开启</button></div>
+    <div id="lanUrl" class="hint" style="margin-top:4px;word-break:break-all"></div>
+  </div>
+  <div class="sec">
+    <div class="k">运行状态</div>
+    <div id="sysHealth" class="hint">V2.0.0</div>
+  </div>
 </div>
 
 <div id="gateWrap"><div class="gate-card" id="gateCard"></div></div>
@@ -1132,6 +1187,7 @@ Object.assign(window.__TR__, {"导出所有已做更改": ["导出所有已做�
 
 
 Object.assign(window.__TR__, {"在右侧粘贴一个本地路径，或点「打开」开始浏览":["在右侧粘贴一个本地路径，或点「打开」开始浏览","在右側貼上一個本機路徑，或點「開啟」開始瀏覽","右側にローカルパスを貼るか「開く」を押してください","Paste a local path on the right, or press Open to browse","오른쪽에 로컬 경로를 붙여넣거나 '열기'를 누르세요","Вставьте локальный путь справа или нажмите «Открыть»"],"粘贴本地路径，如 E:\\图片\\待打码":["粘贴本地路径，如 E:\\图片\\待打码","貼上本機路徑，如 E:\\圖片\\待打碼","ローカルパスを貼り付け（例 E:\\画像\\素材）","Paste a local path, e.g. E:\\images\\todo","로컬 경로 붙여넣기 (예: E:\\images\\todo)","Вставьте путь, напр. E:\\images\\todo"]});
+Object.assign(window.__TR__, {"局域网访问":["局域网访问","區網存取","LAN アクセス","LAN Access","LAN 액세스","Доступ по LAN"],"运行状态":["运行状态","運行狀態","稼働状態","Runtime","실행 상태","Состояние"],"仅本机":["仅本机","僅本機","ローカルのみ","Local only","로컬 전용","Только локально"],"已开放":["已开放","已開放","公開中","Enabled","사용 중","Включён"],"开启":["开启","開啟","有効化","Enable","켜기","Включить"],"关闭":["关闭","關閉","無効化","Disable","끄기","Отключить"],"正在切换并重启服务…":["正在切换并重启服务…","正在切換並重啟服務…","切り替え・再起動中…","Switching & restarting…","전환 및 재시작 중…","Переключение и перезапуск…"]});
 
 Object.assign(window.__TR__, {"新文件名（不含扩展名）":["新文件名（不含扩展名）","新檔名（不含副檔名）","新しいファイル名（拡張子なし）","New file name (no ext)","새 파일 이름 (확장자 제외)","Новое имя (без расширения)"],"应用改名":["应用改名","套用改名","改名を適用","Apply rename","이름 변경 적용","Применить"],"重命名勾选的文件":["重命名勾选的文件","重新命名勾選的檔案","選択ファイルを改名","Rename checked files","선택 파일 이름변경","Переименовать отмеченные"],"先输入新文件名":["先输入新文件名","先輸入新檔名","新しい名前を入力","Type a name first","먼저 이름을 입력","Сначала имя"],"勾选一张就是这个名字；勾选多张会自动加 _1、_2 后缀。改名会同步到磁盘，仓库/工作区里看到的都是新名字。":["勾选一张就是这个名字；勾选多张会自动加 _1、_2 后缀。改名会同步到磁盘，仓库/工作区里看到的都是新名字。","勾選一張就是這個名字；勾選多張會自動加 _1、_2 後綴。改名會同步到磁碟，倉庫/工作區看到的都是新名字。","1枚ならその名前、複数なら _1、_2 を付けます。ディスクにも反映されます。","One file keeps the name; several get _1, _2 suffixes. Applies to disk too.","1장이면 그 이름, 여러 장이면 _1, _2 접미사가 붙습니다. 디스크에도 반영됩니다.","Один файл — это имя, несколько — с _1, _2. Меняется и на диске."]});
 Object.assign(window.__TR__, {"标题": ["标题", "標題", "タイトル", "Title", "제목", "Заголовок"], "必看": ["必看", "必看", "必見", "Must see", "필수", "Must see"], "精选合集": ["精选合集", "精選合集", "厳選まとめ", "Best of", "엄선 모음", "Подборка"], "高清无水印": ["高清无水印", "高畫質無浮水印", "高画質・透かしなし", "HD, no watermark", "고화질·워터마크 없음", "HD без водяных знаков"], "完整版": ["完整版", "完整版", "完全版", "Full ver.", "완전판", "Полная версия"], "新作上线": ["新作上线", "新作上線", "新作公開", "New release", "신작 공개", "Новинка"], "私藏推荐": ["私藏推荐", "私藏推薦", "秘蔵おすすめ", "Personal pick", "개인 추천", "Личная рекомендация"]});
@@ -1372,6 +1428,22 @@ function renderLangButtons2(host) {
 }
 
 /* ================= 设置浮层 ================= */
+let _lanEnabled = false;
+async function refreshSetStatus() {
+  try {
+    const h = await api("/api/health");
+    _lanEnabled = !!h.lan;
+    $("lanState").textContent = tr(_lanEnabled ? "已开放" : "仅本机");
+    $("lanToggle").textContent = tr(_lanEnabled ? "关闭" : "开启");
+    $("lanUrl").textContent = (_lanEnabled && h.ips && h.ips.length)
+      ? h.ips.map(ip => "http://" + ip + ":" + h.port).join("  |  ")
+      : ("http://127.0.0.1:" + h.port);
+    const modeTag = h.frozen ? "EXE" : "PY";
+    const modelTag = h.model_ready ? h.model_name : "No model";
+    const ffTag = h.ffmpeg ? "FFmpeg OK" : "No FFmpeg";
+    $("sysHealth").textContent = "V" + h.version + " · " + modeTag + " · " + modelTag + " · " + ffTag;
+  } catch (e) {}
+}
 function openSetPop(on) {
   const p = $("setPop");
   const isOn = on == null ? !p.classList.contains("on") : on;
@@ -1380,8 +1452,27 @@ function openSetPop(on) {
     $("setUser").textContent = (AUTH.user && AUTH.user.name) || "—";
     renderLangButtons($("setLangs"));
     paintThemeSeg();
+    refreshSetStatus();
   }
 }
+$("lanToggle").onclick = async () => {
+  const next = _lanEnabled ? "off" : "on";
+  $("lanToggle").disabled = true;
+  toast(tr("正在切换并重启服务…"), 3500);
+  try {
+    await api("/lan?mode=" + next, { method: "POST" });
+  } catch (e) {}
+  setTimeout(async () => {
+    for (let i = 0; i < 20; i++) {
+      try {
+        const r = await fetch("/api/auth/state", { credentials: "same-origin" });
+        if (r.ok) { location.reload(); return; }
+      } catch (e) {}
+      await new Promise(r => setTimeout(r, 350));
+    }
+    $("lanToggle").disabled = false;
+  }, 500);
+};
 function paintThemeSeg() {
   const cur = document.documentElement.dataset.theme || "dark";
   document.querySelectorAll("#themeSeg button").forEach(b => {
@@ -4359,7 +4450,9 @@ class Handler(BaseHTTPRequestHandler):
     def _body_json(self):
         try:
             n = int(self.headers.get("Content-Length", 0))
-            raw = self.rfile.read(n) if n else b"{}"
+            if n <= 0 or n > 16 * 1024 * 1024:
+                return {}
+            raw = self.rfile.read(n)
             return json.loads(raw.decode("utf-8") or "{}")
         except Exception:
             return {}
@@ -4520,11 +4613,34 @@ class Handler(BaseHTTPRequestHandler):
             mime = {".png": "image/png", ".webp": "image/webp", ".bmp": "image/bmp",
                     ".gif": "image/gif", ".avif": "image/avif"}.get(ext, "image/jpeg")
             try:
-                data = open(fp, "rb").read()
+                with open(fp, "rb") as fh:
+                    data = fh.read()
             except OSError as e:
                 self._json(500, {"error": str(e)})
                 return
             self._send(200, data, mime)
+            return
+        if path == "/api/health":
+            with WS_LOCK:
+                ws = _ws_read()
+                n, size = _ws_stats(ws)
+            model_name = os.path.basename(getattr(detector, "model_path", "") or "") or "640m.onnx"
+            self._json(200, {
+                "ok": detector is not None,
+                "app": APP_NAME,
+                "version": APP_VERSION,
+                "frozen": is_frozen(),
+                "model_ready": detector is not None,
+                "model_error": DETECTOR_ERROR,
+                "model_name": model_name,
+                "ffmpeg": HAS_FFMPEG,
+                "yolo_world_ready": all(os.path.exists(p) for p in (YW_DET_PATH, YW_TXT_PATH, YW_TOK_PATH)),
+                "lan": CURRENT_LAN,
+                "port": CURRENT_PORT,
+                "ips": _lan_ips() if CURRENT_LAN else [],
+                "workspace_count": n,
+                "workspace_bytes": size,
+            })
             return
         if path == "/lan":
             # 当前局域网访问状态
@@ -4989,7 +5105,8 @@ class Handler(BaseHTTPRequestHandler):
                             n += 1
                         used.add(arc)
                         zf.write(meta["path"], arc)
-                blob = open(tmp, "rb").read()
+                with open(tmp, "rb") as fh:
+                    blob = fh.read()
             except Exception as e:
                 self._json(500, {"error": "打包失败: %s" % e})
                 return
@@ -5114,21 +5231,62 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     import argparse as _argparse
     ap = _argparse.ArgumentParser(description="%s V%s" % (APP_NAME, APP_VERSION))
-    ap.add_argument("port", nargs="?", type=int, default=8080,
-                    help="端口（默认 8080）")
+    ap.add_argument("port", nargs="?", type=int, default=8090 if is_frozen() else 8080,
+                    help="端口（源码默认 8080，EXE 默认 8090）")
     ap.add_argument("--lan", action="store_true",
                     help="允许局域网访问（绑定 0.0.0.0）")
+    ap.add_argument("--open", action="store_true",
+                    help="启动后自动打开浏览器")
+    ap.add_argument("--no-browser", action="store_true",
+                    help="禁用自动打开浏览器")
+    ap.add_argument("--strict-port", action="store_true",
+                    help="端口被占用时不自动顺延")
     args = ap.parse_args()
-    port = args.port
-    bind_host = LAN_HOST if args.lan else LOOPBACK_HOST
-    CURRENT_PORT = port       # 模块级变量，供 /lan 端点使用
-    CURRENT_LAN = args.lan    # 是否允许局域网访问
 
-    server = ThreadingHTTPServer((bind_host, port), Handler)
+    if detector is None:
+        print(f"[错误] 打码模型未就绪：{DETECTOR_ERROR}")
+        print(f"请确认网络连接，或手动下载 640m.onnx 放入 {os.path.join(APP_ROOT, 'models')}")
+        if is_frozen():
+            input("按回车键退出…")
+        sys.exit(1)
+
+    bind_host = LAN_HOST if args.lan else LOOPBACK_HOST
+    port = args.port
+    server = None
+    max_tries = 1 if args.strict_port else 20
+    for offset in range(max_tries):
+        cand = port + offset
+        try:
+            server = ThreadingHTTPServer((bind_host, cand), Handler)
+            port = cand
+            break
+        except OSError:
+            if offset == max_tries - 1:
+                raise
+            print(f"[提示] 端口 {cand} 已被占用，改用 {cand + 1}")
+
+    CURRENT_PORT = port       # 模块级变量，供 /lan 与 /api/health 使用
+    CURRENT_LAN = args.lan    # 是否允许局域网访问
+    SERVER_REF = server
+
     mode = "局域网" if args.lan else "仅本机"
-    print(f"NudeNet 自动打码网页版已启动 ({mode}) : http://localhost:{port}")
+    url = f"http://localhost:{port}"
+    print("=" * 48)
+    print(f"  {APP_NAME} V{APP_VERSION} ({mode})")
+    print(f"  本机访问: {url}")
     if args.lan:
         for ip in _lan_ips():
             print(f"  局域网访问: http://{ip}:{port}")
-    print("  Ctrl+C 退出")
-    server.serve_forever()
+    print("  按 Ctrl+C 或关闭窗口退出")
+    print("=" * 48)
+
+    should_open = (is_frozen() or args.open) and not args.no_browser
+    if should_open:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n正在停止服务…")
+    finally:
+        server.server_close()

@@ -5,19 +5,21 @@
 # 用户输入的类别词只进入模型输入与缓存 key，不进入任何文件系统路径。
 import os
 import threading
-import urllib.request
 
 import cv2
 import numpy as np
 import onnxruntime
 
-from censor_core import SLICE_RATIO, SLICE_MIN_SIDE, _host_allowed
+from app_paths import download_with_fallback, get_app_root, get_bundle_root
+from censor_core import SLICE_RATIO, SLICE_MIN_SIDE
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-APP_ROOT = os.path.dirname(BASE_DIR)
-# 模型目录优先级：根目录 models/yolo_world → models → 脚本同目录 yolo_world
+APP_ROOT = get_app_root(__file__)
+BUNDLE_ROOT = get_bundle_root(__file__)
+# 模型目录优先级：可写根目录 models/yolo_world → models → 内置资源 → 脚本目录
 _cands = [os.path.join(APP_ROOT, "models", "yolo_world"),
           os.path.join(APP_ROOT, "models"),
+          os.path.join(BUNDLE_ROOT, "models", "yolo_world"),
           os.path.join(BASE_DIR, "yolo_world")]
 YOLO_DIR = next((d for d in _cands if os.path.isdir(d)), _cands[0])
 DETECTOR_PATH = os.path.join(YOLO_DIR, "yolov8s-worldv2.onnx")
@@ -129,17 +131,12 @@ def normalize_world_classes(raw):
 def _download(sources, dest):
     """按源顺序下载文件到 dest（.part 临时名，成功后原子替换）。"""
     os.makedirs(YOLO_DIR, exist_ok=True)
-    for src in sources:
-        if not _host_allowed(src):
-            continue
-        try:
-            urllib.request.urlretrieve(src, dest + ".part")
-            os.replace(dest + ".part", dest)
-            return
-        except Exception:
-            continue
-    raise RuntimeError(
-        "YOLO-World 模型下载失败，请检查网络后重试（也可手动下载放入 yolo_world/ 目录）")
+    try:
+        download_with_fallback(sources, dest, label=os.path.basename(dest))
+    except Exception as exc:
+        raise RuntimeError(
+            "YOLO-World 模型下载失败，请检查网络后重试（也可手动下载放入 models/yolo_world/ 目录）"
+        ) from exc
 
 
 def ensure_models():
@@ -367,7 +364,6 @@ class WorldDetector:
         # 跨块 NMS 去重（同类别间）
         boxes = [d["box"] for d in dets]
         scores = [d["score"] for d in dets]
-        wids = [0 if d["class"].startswith(WORLD_PREFIX) else 1 for d in dets]
         words_lower = [d["class"] for d in dets]
         idx_map = {c: i for i, c in enumerate(sorted(set(words_lower)))}
         class_ids = [idx_map[c] for c in words_lower]

@@ -1,9 +1,14 @@
-# Hchimao Studio V1.5.0
+# Hchimao Studio V2.0.0
+
+[![CI](https://github.com/Hchime-AI/Hchimao_auto_Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/Hchime-AI/Hchimao_auto_Studio/actions/workflows/ci.yml)
+[![License: AGPL v3+](https://img.shields.io/badge/License-AGPL%20v3%2B-blue.svg)](LICENSE)
+[![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776ab.svg)](https://www.python.org/)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d4.svg)](#启动)
 
 本地运行的 AI 自动打码 + 批量水印 + 封面 / 排序工具。
-本地网页（`http://127.0.0.1:端口`），双击 bat 启动即可，不需要联网（除首次下载模型）。
+支持独立 Windows `.exe`（双击即用，自动开浏览器）或源码运行（`http://127.0.0.1:端口`），图片与视频全程在本机处理，不上传云端（仅首次缺失模型时按需下载权重）。
 
-**作者**：Hchime-AI ｜ **版本**：V1.5.0 ｜ **许可**：AGPL-3.0-or-later（见 [LICENSE](LICENSE)）
+**作者**：Hchime-AI ｜ **版本**：V2.0.0 ｜ **许可**：AGPL-3.0-or-later（见 [LICENSE](LICENSE)）
 
 ---
 
@@ -136,19 +141,25 @@ NudeNet（YOLOv8 ONNX，640m）本地推理，18 类可勾选，也可用 YOLO-W
 │   ├── yolo_world.py     开放词汇检测
 │   ├── media_core.py     GIF / 视频逐帧
 │   ├── auto_censor.py    命令行入口
+│   ├── app_paths.py      统一路径解析（源码 / EXE）、安全下载与 Unicode 读写
 │   ├── check_deps.py     依赖自检
-│   └── selftest.py       自检脚本
+│   └── selftest.py       端到端自测脚本
+├── tests/                CI 单元测试（无需大模型权重即可运行）
 ├── models/               模型权重（不入库，见下）
 ├── cache/                运行产物（镜像 / 导出 / 缩略图，不入库）
-├── tools/                start.ps1 启动脚本 / cleanup.ps1 清理残留进程
-├── docs/                 文档与许可
-├── 启动打码工作台.bat     双击这个启动
+├── tools/                start.ps1 / cleanup.ps1 / make_icon.py
+├── docs/                 开发文档与许可说明
+├── build_exe.ps1         PyInstaller Windows .exe 打包脚本
+├── 启动打码工作台.bat     源码模式双击启动
 ├── 清理所有实例(管理员).bat
-├── THIRD_PARTY.md       第三方组件与模型说明
+├── CHANGELOG.md          版本更新记录
+├── CONTRIBUTING.md       贡献指南
+├── SECURITY.md           安全策略
+├── THIRD_PARTY.md        第三方组件与模型说明
 └── README.md
 ```
 
-程序对目录做了健壮处理：`APP_ROOT` 取脚本上一级，模型按 `models/ → 脚本目录` 顺序找，所以**整个文件夹搬到别处仍能启动**。
+程序对目录做了统一适配（`app/app_paths.py`）：源码运行取仓库根目录，打包 `.exe` 运行取可执行文件所在目录（亦支持 `HCHIMAO_HOME` 环境变量），模型按 `models/ → 内置资源 → 脚本目录` 顺序查找，**整个文件夹搬到别处仍能启动**。
 
 ---
 
@@ -189,6 +200,24 @@ pip install numpy opencv-python onnxruntime Pillow tokenizers -i https://pypi.tu
 
 ## 启动
 
+### 方式 A：直接运行 Windows `.exe`（V2.0.0 新增）
+
+双击 `HchimaoStudio.exe`：
+
+1. 自动检测可用端口（默认 `8090`，被占自动顺延）并打开浏览器
+2. 读取同级 `models/640m.onnx`（缺失时自动下载）与 `cache/`
+3. 可在网页左下角「设置」中查看运行状态（`EXE/PY`、模型、FFmpeg）并一键开关局域网访问
+
+自行本地构建 `.exe`：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build_exe.ps1
+# 如需把 models\640m.onnx 一并打包进 dist\HchimaoStudio\models\ 并生成发布 zip：
+powershell -ExecutionPolicy Bypass -File build_exe.ps1 -BundleModel -ZipRelease
+```
+
+### 方式 B：源码启动
+
 双击 **`启动打码工作台.bat`**：
 
 1. 自动清理残留进程、检测端口（默认 8090，被占则顺延）
@@ -199,7 +228,7 @@ pip install numpy opencv-python onnxruntime Pillow tokenizers -i https://pypi.tu
 
 ```bat
 python app\check_deps.py
-python app\webui.py 8090
+python app\webui.py 8090 --open
 python app\webui.py 8090 --lan     :: 允许局域网访问
 ```
 
@@ -232,7 +261,7 @@ python app\webui.py 8090 --lan     :: 允许局域网访问
 
 ## 许可与署名
 
-- 本软件：**Hchimao Auto Censor Studio V1.5.0**，作者 **Hchime-AI × DSH**。
+- 本软件：**Hchimao Studio V2.0.0**，作者 **Hchime-AI**。
 - 主程序许可：**AGPL-3.0-or-later**（全文见 [LICENSE](LICENSE)）。可自由使用、修改、分发、收费提供；对外提供服务时需向用户提供对应版本的源码。
 - 第三方组件：ONNX Runtime（MIT）、OpenCV（Apache-2.0）、Pillow（HPND）、NumPy（BSD-3-Clause）、tokenizers（Apache-2.0），见 `THIRD_PARTY.md`。
 - **打码模型应用部分**：检测模型 NudeNet（notAI-tech）及其权重，许可 AGPL-3.0，版权归其作者；本软件只做本地加载与调用，不修改其算法。因其与本项目同属 AGPL-3.0，**分发与托管均无需额外处理**；若将来要闭源商用，按 `THIRD_PARTY.md` 末尾的两条路径改造。

@@ -1,21 +1,22 @@
 # 共享核心：模型加载、检测（可调阈值/推理分辨率）、多种打码渲染
 # 被 webui.py 和 auto_censor.py 共用
 import os
-import urllib.request
 
 import cv2
 import numpy as np
 import onnxruntime
 
+from app_paths import (download_with_fallback, get_app_root, get_bundle_root,
+                       host_allowed)
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-# 程序根目录（app/ 的上一级）；找不到 models/ 时回退到脚本同目录
-APP_ROOT = os.path.dirname(BASE_DIR)
-MODEL_DIR = (os.path.join(APP_ROOT, "models")
-             if os.path.isdir(os.path.join(APP_ROOT, "models")) else BASE_DIR)
-# 固定常量名，直接拼接（与 os.path.join 等价，且均为代码内字面量）
-MODEL_640M = MODEL_DIR + os.sep + "640m.onnx"
+APP_ROOT = get_app_root(__file__)
+BUNDLE_ROOT = get_bundle_root(__file__)
+MODEL_DIR = os.path.join(APP_ROOT, "models")
+# 固定常量名（写入与默认读取均落在可写根目录 models/）
+MODEL_640M = os.path.join(MODEL_DIR, "640m.onnx")
 # 回退模型（主模型下载失败时使用，发布版 Release 附件亦提供）
-MODEL_320N = MODEL_DIR + os.sep + "320n.onnx"
+MODEL_320N = os.path.join(MODEL_DIR, "320n.onnx")
 # 模型下载源（按顺序尝试）：官方 NudeNet 权重优先，其次 hf-mirror 镜像
 MODEL_SOURCES = [
     "https://github.com/notAI-tech/NudeNet/releases/download/v3.4-weights/640m.onnx",
@@ -59,48 +60,37 @@ SLICE_RATIO = 2.5
 SLICE_MIN_SIDE = 480
 
 
-def _host_allowed(url):
-    """仅允许 http/https 且 host 不是本机/私网/保留地址（防 SSRF）。"""
-    try:
-        from urllib.parse import urlparse
-        import ipaddress
-        p = urlparse(url)
-        if p.scheme not in ("http", "https") or not p.hostname:
-            return False
-        host = p.hostname.strip("[]")
-        if host in ("localhost",) or host.endswith(".localhost"):
-            return False
-        try:
-            ip = ipaddress.ip_address(host)
-            if (ip.is_private or ip.is_loopback or ip.is_link_local
-                    or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
-                return False
-        except ValueError:
-            pass  # 域名（非 IP）交由 DNS 解析后由系统栈处理
-        return True
-    except Exception:
-        return False
+_host_allowed = host_allowed
+
+
+def _find_existing_model(filename):
+    """Search writable models/, bundled _MEIPASS/models/, app/, and APP_ROOT."""
+    for folder in (MODEL_DIR, os.path.join(BUNDLE_ROOT, "models"), BASE_DIR, APP_ROOT):
+        cand = os.path.join(folder, filename)
+        if os.path.isfile(cand):
+            return cand
+    return None
 
 
 def ensure_model():
     """优先使用 640m 权重；缺失时按 MODEL_SOURCES 顺序自动下载，全失败回退 320n。"""
-    if os.path.exists(MODEL_640M):
-        return MODEL_640M
+    found = _find_existing_model("640m.onnx")
+    if found:
+        return found
     print("未找到 640m.onnx，开始自动下载（约 100MB）…")
-    for src in MODEL_SOURCES:
-        if not _host_allowed(src):
-            continue
+    try:
+        src = download_with_fallback(MODEL_SOURCES, MODEL_640M, label="640m.onnx")
         tag = "官方 Release" if "notAI-tech" in src else "hf-mirror 镜像"
-        print(f"  尝试下载源：{tag} …")
-        try:
-            urllib.request.urlretrieve(src, MODEL_640M + ".part")
-            os.replace(MODEL_640M + ".part", MODEL_640M)
-            print(f"640m.onnx 下载完成（来自{tag}）")
-            return MODEL_640M
-        except Exception as e:
-            print(f"  该源下载失败（{e}）")
-    print("全部下载源失败，回退到 320n 模型（可手动下载 640m.onnx 放到 models/ 目录）")
-    return MODEL_320N
+        print(f"640m.onnx 下载完成（来自{tag}）")
+        return MODEL_640M
+    except Exception as e:
+        print(f"  模型自动下载失败（{e}）")
+    fallback = _find_existing_model("320n.onnx")
+    if fallback:
+        print(f"回退到 320n 模型：{fallback}")
+        return fallback
+    print("全部下载源失败，且未找到本地 320n.onnx（请手动下载 640m.onnx 放到 models/ 目录）")
+    return MODEL_640M
 
 
 class Detector:
@@ -112,6 +102,11 @@ class Detector:
 
     def __init__(self, model_path=None, inference_resolution=640):
         path = model_path or ensure_model()
+        if not os.path.isfile(path):
+            raise FileNotFoundError(
+                f"未找到打码模型权重：{path}。请联网重试，或手动下载 640m.onnx 放入 {MODEL_DIR}"
+            )
+        self.model_path = path
         self.session = onnxruntime.InferenceSession(
             path, providers=["CPUExecutionProvider"])
         self.input_name = self.session.get_inputs()[0].name
@@ -131,6 +126,46 @@ class Detector:
         outputs = self.session.run(None, {self.input_name: blob})
         return self._postprocess(outputs, padded, image, conf, iou)
 
+    def _collect_preds(self, outputs, padded, max_w, max_h, conf,
+                       boxes, scores, class_ids, offset_y=0):
+        """Parse YOLO raw outputs into clamped [x, y, w, h] boxes."""
+        preds = np.transpose(np.squeeze(outputs[0]))
+        scale = padded / self.resolution
+        for row in preds:
+            cs = row[4:]
+            ms = float(cs.max())
+            if ms < conf:
+                continue
+            cx, cy, bw, bh = row[:4]
+            x = (cx - bw / 2) * scale
+            y = (cy - bh / 2) * scale
+            bw = bw * scale
+            bh = bh * scale
+            x = max(0.0, min(x, max_w))
+            y = max(0.0, min(y, max_h))
+            bw = min(bw, max_w - x)
+            bh = min(bh, max_h - y)
+            if bw <= 0 or bh <= 0:
+                continue
+            boxes.append([x, y + offset_y, bw, bh])
+            scores.append(ms)
+            class_ids.append(int(cs.argmax()))
+
+    @staticmethod
+    def _nms_detections(boxes, scores, class_ids, conf, iou):
+        if not boxes:
+            return []
+        indices = np.array(cv2.dnn.NMSBoxes(boxes, scores, conf, iou)).flatten()
+        detections = []
+        for i in indices:
+            x, y, bw, bh = boxes[i]
+            detections.append({
+                "class": LABELS[class_ids[i]],
+                "score": float(scores[i]),
+                "box": [int(x), int(y), int(bw), int(bh)],
+            })
+        return detections
+
     def _detect_sliced(self, image, conf, iou):
         """长图切片检测：小块 + 重叠 + 映射回原坐标 + NMS 去重。"""
         h, w = image.shape[:2]
@@ -147,40 +182,10 @@ class Detector:
                 break
             blob, padded = self._preprocess(patch)
             outputs = self.session.run(None, {self.input_name: blob})
-            preds = np.transpose(np.squeeze(outputs[0]))
-            scale = padded / self.resolution
-            ph = patch.shape[0]
-            for row in preds:
-                cs = row[4:]
-                ms = float(cs.max())
-                if ms < conf:
-                    continue
-                cx, cy, pw, phh = row[:4]
-                x = (cx - pw / 2) * scale
-                y = (cy - phh / 2) * scale
-                x = max(0.0, min(x, w))
-                y = max(0.0, min(y, ph))
-                pw = min(pw * scale, w - x)
-                phh = min(phh * scale, ph - y)
-                if pw <= 0 or phh <= 0:
-                    continue
-                # 映射回原图坐标
-                boxes.append([x, y + y0, pw, phh])
-                scores.append(ms)
-                class_ids.append(int(cs.argmax()))
+            self._collect_preds(outputs, padded, w, patch.shape[0], conf,
+                                boxes, scores, class_ids, offset_y=y0)
             y0 += step
-        if not boxes:
-            return []
-        indices = np.array(cv2.dnn.NMSBoxes(boxes, scores, conf, iou)).flatten()
-        detections = []
-        for i in indices:
-            x, y, bw, bh = boxes[i]
-            detections.append({
-                "class": LABELS[class_ids[i]],
-                "score": float(scores[i]),
-                "box": [int(x), int(y), int(bw), int(bh)],
-            })
-        return detections
+        return self._nms_detections(boxes, scores, class_ids, conf, iou)
 
     def _preprocess(self, mat):
         mat_c3 = cv2.cvtColor(mat, cv2.COLOR_RGBA2BGR)
@@ -194,43 +199,11 @@ class Detector:
         return blob, max_size
 
     def _postprocess(self, outputs, padded, image, conf, iou):
-        preds = np.transpose(np.squeeze(outputs[0]))
         oh, ow = image.shape[:2]
-        scale = padded / self.resolution
-
         boxes, scores, class_ids = [], [], []
-        for row in preds:
-            class_scores = row[4:]
-            max_score = float(class_scores.max())
-            if max_score < conf:
-                continue
-            cx, cy, w, h = row[:4]
-            x = (cx - w / 2) * scale
-            y = (cy - h / 2) * scale
-            w = w * scale
-            h = h * scale
-            x = max(0.0, min(x, ow))
-            y = max(0.0, min(y, oh))
-            w = min(w, ow - x)
-            h = min(h, oh - y)
-            if w <= 0 or h <= 0:
-                continue
-            boxes.append([x, y, w, h])
-            scores.append(max_score)
-            class_ids.append(int(class_scores.argmax()))
-
-        if not boxes:
-            return []
-        indices = np.array(cv2.dnn.NMSBoxes(boxes, scores, conf, iou)).flatten()
-        detections = []
-        for i in indices:
-            x, y, w, h = boxes[i]
-            detections.append({
-                "class": LABELS[class_ids[i]],
-                "score": float(scores[i]),
-                "box": [int(x), int(y), int(w), int(h)],
-            })
-        return detections
+        self._collect_preds(outputs, padded, ow, oh, conf,
+                            boxes, scores, class_ids, offset_y=0)
+        return self._nms_detections(boxes, scores, class_ids, conf, iou)
 
 
 def parse_hex_color(color):
@@ -332,10 +305,10 @@ def censor_regions(img, detections, cfg, stamp=None):
         elif mode == "img":
             if stamp is not None and stamp.size:
                 ih, iw = stamp.shape[:2]
-                scale = max(bw / iw, bh / ih)  # 等比例放大至完全覆盖
-                nw = max(bw, int(round(iw * scale)))
-                nh = max(bh, int(round(ih * scale)))
-                interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
+                fit_scale = max(bw / iw, bh / ih)  # 等比例放大至完全覆盖
+                nw = max(bw, int(round(iw * fit_scale)))
+                nh = max(bh, int(round(ih * fit_scale)))
+                interp = cv2.INTER_AREA if fit_scale < 1 else cv2.INTER_LINEAR
                 big = cv2.resize(stamp, (nw, nh), interpolation=interp)
                 cx = (nw - bw) // 2
                 cy = (nh - bh) // 2

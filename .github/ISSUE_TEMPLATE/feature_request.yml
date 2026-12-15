@@ -1,0 +1,17 @@
+name: Feature Request
+description: Suggest an improvement or new capability for Hchimao Studio
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe the feature and the workflow problem it solves.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Proposed behavior
+      description: Optional UI/CLI details or examples.

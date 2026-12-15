@@ -1,0 +1,35 @@
+name: Bug Report
+description: Report a bug in Hchimao Studio (EXE or source mode)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Version shown in Settings -> Runtime (e.g. V2.0.0 EXE / V2.0.0 PY)
+      placeholder: "V2.0.0 EXE"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Launch HchimaoStudio.exe
+        2. Import images...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console / Browser errors
+      description: Paste any error output from the console window or browser DevTools.

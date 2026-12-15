@@ -26,6 +26,7 @@ import sys
 
 import cv2
 
+from app_paths import imread_unicode, imwrite_unicode
 from censor_core import (ALLOWED_RESOLUTIONS, DEFAULT_CLASSES, LABELS,
                          Detector, build_cfg, censor_regions)
 
@@ -116,7 +117,7 @@ def main(argv=None):
         if not args.stamp:
             print("mode=img 需要同时提供 --stamp 遮挡图片")
             return 1
-        stamp = cv2.imread(args.stamp)
+        stamp = imread_unicode(args.stamp)
         if stamp is None:
             print(f"遮挡图片读不出来：{args.stamp}")
             return 1
@@ -133,7 +134,7 @@ def main(argv=None):
     quality = max(40, min(100, args.quality))
     written = 0
     for path in args.images:
-        img = cv2.imread(path)
+        img = imread_unicode(path)
         if img is None:
             print(f"{path}: 读不出来，跳过")
             continue
@@ -150,9 +151,9 @@ def main(argv=None):
         n = censor_regions(img, hits, cfg, stamp=stamp)
         dst = out_path(path, args.fmt)
         if args.fmt == "png":
-            ok = cv2.imwrite(dst, img)
+            ok = imwrite_unicode(dst, img)
         else:
-            ok = cv2.imwrite(dst, img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+            ok = imwrite_unicode(dst, img, [cv2.IMWRITE_JPEG_QUALITY, quality])
         if not ok:
             print(f"  [写入失败] {dst}")
             continue

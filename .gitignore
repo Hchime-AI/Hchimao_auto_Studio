@@ -23,6 +23,11 @@ _shot-*.png
 *.webm
 *.zip
 
+# 打包构建产物
+build/
+dist/
+*.spec
+
 # 系统
 Thumbs.db
 Desktop.ini

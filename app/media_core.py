@@ -27,6 +27,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from app_paths import get_app_root
 from censor_core import censor_regions
 
 try:
@@ -48,6 +49,11 @@ def _find_ffmpeg():
     forced = os.environ.get("CENSOR_FFMPEG")
     if forced and os.path.isfile(forced):
         return forced
+    app_root = get_app_root(__file__)
+    for cand in (os.path.join(app_root, "ffmpeg.exe"),
+                 os.path.join(app_root, "tools", "ffmpeg.exe")):
+        if os.path.isfile(cand):
+            return cand
     try:
         import imageio_ffmpeg
         bundled = imageio_ffmpeg.get_ffmpeg_exe()
@@ -218,9 +224,12 @@ def process_video(data, cfg, detector, stamp=None, detect_every=None, progress=N
         if ffmpeg:
             dst = work / "out.mp4"
             ext = "mp4"
+            popen_kw = {"stdin": subprocess.PIPE}
+            if os.name == "nt":
+                popen_kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             proc = subprocess.Popen(
                 _encoder_cmd(ffmpeg, src, dst, width, height, fps),
-                stdin=subprocess.PIPE,
+                **popen_kw,
             )
         else:
             writer, dst, ext = _open_cv_writer(work, fps, width, height, prefer)

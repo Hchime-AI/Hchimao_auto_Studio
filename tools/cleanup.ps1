@@ -2,18 +2,18 @@
 
 function Get-Targets {
     $list = @()
-    # 1) 命令行里带 webui.py 的 python 进程
+    # 1) 命令行里带 webui.py 的 python 进程，或打包后的 HchimaoStudio.exe
     try {
-        $list += Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
-                 Where-Object { $_.CommandLine -like '*webui.py*' } |
+        $list += Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='HchimaoStudio.exe'" |
+                 Where-Object { $_.Name -eq 'HchimaoStudio.exe' -or $_.CommandLine -like '*webui.py*' } |
                  Select-Object -ExpandProperty ProcessId
     } catch { }
-    # 2) 占着这些端口的 python 进程
+    # 2) 占着这些端口的 python / HchimaoStudio 进程
     foreach ($p in $Ports) {
         try {
             foreach ($c in Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction Stop) {
                 $pr = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue
-                if ($pr -and $pr.ProcessName -like 'python*') { $list += $c.OwningProcess }
+                if ($pr -and ($pr.ProcessName -like 'python*' -or $pr.ProcessName -eq 'HchimaoStudio')) { $list += $c.OwningProcess }
             }
         } catch { }
     }
